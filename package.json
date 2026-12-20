@@ -1,0 +1,73 @@
+{
+  "name": "@webship-js/firefly-iii-steps",
+  "version": "2.0.0",
+  "description": "Cucumber step definitions for the open-source personal finance manager, a pack for webship-js (Playwright and Cucumber): the first account of a new site (sign-up and the welcome form), the sign-in form and its refusals, the owner's system settings, asset, expense and revenue accounts, withdrawals, deposits, transfers and split transactions, budgets and the totals of a period, categories and tags, subscriptions, piggy banks, rules and rule groups, recurring transactions, the reports, the export of the transactions, and the profile's multi-factor authentication screens. What a scenario makes is removed at its end.",
+  "main": "tests/step-definitions/firefly-helpers.js",
+  "files": [
+    "tests/step-definitions/",
+    "tests/features/",
+    "site/",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "assets/logo.svg"
+  ],
+  "scripts": {
+    "test": "cucumber-js --config cucumber.js",
+    "test:dry": "cucumber-js --config cucumber.js --dry-run",
+    "test:examples": "node tests/check-examples.js",
+    "test:paths": "node tests/check-paths.js",
+    "test:must-fail": "node tests/check-must-fail.js",
+    "test:chromium": "BROWSER=chromium cucumber-js --config cucumber.js",
+    "test:firefox": "BROWSER=firefox cucumber-js --config cucumber.js",
+    "test:webkit": "BROWSER=webkit cucumber-js --config cucumber.js",
+    "test:headed": "HEADLESS=false cucumber-js --config cucumber.js",
+    "generate-reports": "generate-reports",
+    "test:fast": "SLOW_MO=0 cucumber-js --config cucumber.js"
+  },
+  "keywords": [
+    "webship-js",
+    "firefly-iii",
+    "personal-finance",
+    "budgeting",
+    "money",
+    "php",
+    "cucumber",
+    "cucumber-js",
+    "playwright",
+    "bdd",
+    "gherkin",
+    "step-definitions",
+    "e2e-testing"
+  ],
+  "author": "Webship.co",
+  "funding": {
+    "type": "individual",
+    "url": "https://webship.co/sponsor"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/webship/firefly-iii-steps.git"
+  },
+  "bugs": {
+    "url": "https://github.com/webship/firefly-iii-steps/issues"
+  },
+  "homepage": "https://github.com/webship/firefly-iii-steps#readme",
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">= 24.0"
+  },
+  "peerDependencies": {
+    "webship-js": "^2.0.21"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.0",
+    "webship-js": "^2.0.21"
+  },
+  "overrides": {
+    "@cucumber/cucumber": "^12"
+  }
+}
