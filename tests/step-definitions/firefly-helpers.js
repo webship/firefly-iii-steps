@@ -14,14 +14,46 @@
 // transaction form is a page component. A step waits on what a person waits on
 // (a link in the list, a notice, the next page) and never sleeps.
 //
-// Everything builds on webship-js's own helpers (`friendly`) so the steps fail
-// the way the core webship-js steps do.
+// Everything builds on webship-js's own helpers (`friendly`, `gotoUrl`,
+// `clickLocator`, `fillLocator`, `ifShown`, `eventually`, `waitBudget`) so the
+// steps wait and fail the way the core webship-js steps do. Every wait length
+// comes from the configuration (`worldParameters.timeouts`, the pack's
+// `worldParameters.fireflyIii`), never from a time written here.
 
-const { friendly } = require('webship-js/tests/step-definitions/webship');
+const webship = require('webship-js/tests/step-definitions/webship');
 
-/** The per-assertion wait budget: `minWaitTime.page` from cucumber.js, at least 15 seconds. */
+const {
+  friendly, isTimeout, waitBudget, gotoUrl, clickLocator, fillLocator, ifShown,
+} = webship;
+
+/**
+ * The per-assertion wait budget: `minWaitTime.page` from cucumber.js, at least
+ * webship-js's `waitBudget(world, 'step')` (`WEBSHIP_WAIT_STEP`, then
+ * `worldParameters.timeouts.step`; the pack's cucumber.js sets 15 seconds).
+ */
 function budget(world) {
-  return Math.max((world && world.minWaitTime && world.minWaitTime.page) || 0, 15000);
+  return Math.max((world && world.minWaitTime && world.minWaitTime.page) || 0, waitBudget(world, 'step'));
+}
+
+/**
+ * How long a page may take to come (a page opened, the page a form leads to, a
+ * download): webship-js's `waitBudget(world, 'page')` (`WEBSHIP_WAIT_PAGE`,
+ * then `worldParameters.timeouts.page`, 30 seconds by default).
+ */
+function pageWait(world) {
+  return waitBudget(world, 'page');
+}
+
+/**
+ * How long a page is watched for its guided tour after it opens (ms):
+ * `FIREFLY_TOUR_WAIT`, then `worldParameters.fireflyIii.tourWait`, then
+ * webship-js's `waitBudget(world, 'lookup')`. The pack's cucumber.js sets 1200:
+ * the tour shows a moment after the page loads, or not at all.
+ */
+function tourWait(world) {
+  const own = Number(process.env.FIREFLY_TOUR_WAIT)
+    || Number(world && world.parameters && world.parameters.fireflyIii && world.parameters.fireflyIii.tourWait);
+  return own > 0 ? own : waitBudget(world, 'lookup');
 }
 
 /** White space collapsed and trimmed. */
@@ -46,70 +78,96 @@ function siteUrl(world, path) {
 }
 
 /**
- * Wait until `read()` gives a value `check()` accepts, and return it; fail with
- * `explain(lastValue)` (a friendly error) when the budget runs out.
+ * Wait until `read()` gives a value `check()` accepts, and return it, with
+ * webship-js's `eventually`, within `timeout` ms (the budget by default); fail
+ * with `explain(lastValue)` (a friendly error in the step's own words) when the
+ * wait runs out. webship-js's `eventually` reads an error of `read` as "not
+ * yet", so what it throws is the wait running out. A read must not wait for an
+ * element: it runs inside the wait.
  */
 async function eventually(world, read, check, explain, timeout) {
-  const deadline = Date.now() + (timeout || budget(world));
   let value;
-  for (;;) {
-    try {
-      value = await read();
-      if (check(value)) return value;
-    } catch (e) {
-      value = { error: e };
-    }
-    if (Date.now() > deadline) throw explain(value);
-    await world.page.waitForTimeout(150);
+  try {
+    return await webship.eventually(world, async () => { value = await read(); return value; }, check, { timeout: timeout || budget(world) });
+  } catch (error) {
+    throw explain(value);
   }
+}
+
+/** Let a wait run out quietly when the step then checks what the page shows in its own words; any other error stands. */
+function timeoutIsFine(error) {
+  if (!isTimeout(error)) throw error;
+  return null;
+}
+
+/**
+ * Wait for the page to finish loading. A load that does not end in time is
+ * let go: the step then reads what the page shows and fails in its own words.
+ */
+async function loaded(world) {
+  await world.page.waitForLoadState('load', { timeout: pageWait(world) }).catch(timeoutIsFine);
 }
 
 /**
  * Close the guided tour of the page when it shows (a dialog with "Close Tour",
  * once per page and account, sometimes a moment after the page loads). It
- * covers the page and takes every click, so a step closes it first.
+ * covers the page and takes every click, so a step closes it first. With
+ * `wait`, the page is watched for it for the tour length (`tourWait`);
+ * without, only a tour already open is closed (the page was watched when it
+ * opened).
  */
 async function closeTour(world, { wait = 0 } = {}) {
   const page = world.page;
   const button = page.locator('.shepherd-element').getByRole('button', { name: 'Close Tour' });
-  if (wait) await button.first().waitFor({ state: 'visible', timeout: wait }).catch(() => {});
-  if (await button.count()) {
-    await button.first().click({ timeout: 5000 }).catch(() => {});
-    await page.locator('.shepherd-element').first().waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
-  }
+  if (!wait && !(await button.filter({ visible: true }).count())) return;
+  await ifShown(button, tourWait(world), async (shown) => {
+    await clickLocator(page, shown, 'Close Tour', { world });
+    try {
+      await page.locator('.shepherd-element').filter({ visible: true }).first().waitFor({ state: 'hidden', timeout: waitBudget(world, 'lookup') });
+    } catch (error) {
+      if (!isTimeout(error)) throw error;
+      throw friendly({ message: `The guided tour of ${page.url()} did not close.`, hint: 'Its "Close Tour" button was pressed; the tour covers the page and takes every click.' });
+    }
+  });
 }
 
 /**
- * Open a page of the site and wait for it to load; returns the answer of the
- * page. A network change on the machine (a container starting next door)
- * aborts the load once: it is loaded again. The guided tour is closed.
+ * Open a page of the site with webship-js's `gotoUrl` (a friendly error when
+ * the site is down, one more load after a network change) and wait for it to
+ * load; the guided tour is closed. A load the site interrupts with a
+ * navigation of its own (a redirect drawn by the page) is let go: the page it
+ * goes to is the page (webship/webship-js#792).
  */
 async function open(world, path, { tour = true } = {}) {
   const url = /^https?:/.test(path) ? path : siteUrl(world, path);
-  let response = null;
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      response = await world.page.goto(url, { waitUntil: 'domcontentloaded', timeout: budget(world) * 2 });
-      break;
-    } catch (err) {
-      const message = String(err && err.message);
-      if (attempt > 0 || !/ERR_NETWORK_CHANGED|ERR_CONNECTION_REFUSED|ERR_CONNECTION_RESET|interrupted by another navigation/.test(message)) {
-        if (/ERR_CONNECTION_REFUSED/.test(message)) {
-          throw friendly({ message: `Could not reach "${url}".`, hint: 'Is the site running (ddev start in its folder)? Check LAUNCH_URL.' });
-        }
-        throw err;
-      }
-      await world.page.waitForTimeout(1000);
-    }
+  try {
+    await gotoUrl(world.page, url);
+  } catch (error) {
+    if (!/interrupted by another navigation|net::ERR_ABORTED|NS_BINDING_ABORTED/i.test(String((error && error.message) || ''))) throw error;
   }
-  await world.page.waitForLoadState('load', { timeout: budget(world) }).catch(() => {});
-  if (tour) await closeTour(world, { wait: 1200 });
-  return response;
+  await loaded(world);
+  if (tour) await closeTour(world, { wait: true });
+}
+
+/**
+ * Click a located element with webship-js's `clickLocator` and wait for the
+ * page it leads to (a new document in the main frame: a form sent, a link
+ * followed), then for it to load. Returns whether a page came within the page
+ * length; the step then checks where it is, in its own words.
+ */
+async function clickToPage(world, locator, name) {
+  const page = world.page;
+  const navigated = page.waitForEvent('framenavigated', { predicate: (frame) => frame === page.mainFrame(), timeout: pageWait(world) })
+    .then(() => true, (error) => { timeoutIsFine(error); return false; });
+  await clickLocator(page, locator, name, { world });
+  const came = await navigated;
+  if (came) await loaded(world);
+  return came;
 }
 
 /** The notices of the page (`.alert`), white space collapsed. */
 async function notices(world) {
-  const texts = await world.page.locator('.alert').filter({ visible: true }).allInnerTexts().catch(() => []);
+  const texts = await world.page.locator('.alert').filter({ visible: true }).allInnerTexts();
   return texts.map(clean).filter(Boolean);
 }
 
@@ -117,16 +175,15 @@ async function notices(world) {
 // Accounts and sessions
 // ---------------------------------------------------------------------------
 
-/** An account of the users registry (`worldParameters.users`), by its handle. */
+/**
+ * An account of the users registry (`worldParameters.users`), by its handle,
+ * with webship-js's `resolveUser` (`WEBSHIP_USER_<HANDLE>_USERNAME` and
+ * `_PASSWORD` win; an unknown handle lists the handles there are). The site
+ * signs in by email address: the entry's `email`, or a username that is one.
+ */
 function resolveUser(world, handle) {
-  const users = (world.parameters && world.parameters.users) || {};
-  const entry = users[handle];
-  if (!entry) {
-    throw friendly({
-      message: `The user "${handle}" is not in the users registry. Known users: ${Object.keys(users).join(', ') || '(none)'}.`,
-      hint: `Add it to worldParameters.users in cucumber.js: users: { ${handle}: { email: '${handle}@example.com', password: process.env.CMS_${String(handle).toUpperCase()}_PASSWORD } }. The account itself is made by the build of the site, never by a feature.`,
-    });
-  }
+  const user = webship.resolveUser(world, handle);
+  const entry = { email: user.email || (/@/.test(String(user.username || '')) ? user.username : ''), password: user.password };
   if (!entry.email || !entry.password) {
     throw friendly({
       message: `The user "${handle}" has no ${entry.password ? 'email address' : 'password'} in the users registry.`,
@@ -171,16 +228,14 @@ async function submitLogin(world, { email, password }) {
   const page = world.page;
   await open(world, '/login', { tour: false });
   const field = page.getByPlaceholder('Email address');
-  await field.waitFor({ state: 'visible', timeout: budget(world) }).catch(() => {
+  await field.waitFor({ state: 'visible', timeout: budget(world) }).catch((error) => {
+    if (!isTimeout(error)) throw error;
     throw friendly({ message: `No sign-in form at ${page.url()}.`, hint: LOGIN_HINT });
   });
-  await field.fill(email);
-  await page.getByPlaceholder('Password', { exact: true }).fill(password);
-  await Promise.all([
-    page.waitForURL((url) => !/\/login\/?$/.test(url.pathname), { timeout: budget(world) }).catch(() => {}),
-    page.getByRole('button', { name: 'Sign in' }).click(),
-  ]);
-  await page.waitForLoadState('load', { timeout: budget(world) }).catch(() => {});
+  await fillLocator(page, field, email, 'Email address');
+  await fillLocator(page, page.getByPlaceholder('Password', { exact: true }), password, 'Password');
+  // The form is sent to the server, which answers with a page: the dashboard, or the sign-in page with its refusal.
+  await clickToPage(world, page.getByRole('button', { name: 'Sign in' }), 'Sign in');
   return /\/login\/?$/.test(new URL(page.url()).pathname) ? (await loginError(world)) || 'the sign-in page came back' : '';
 }
 
@@ -216,7 +271,7 @@ async function logInAs(world, handle, { form = false } = {}) {
       hint: 'Check the email address and the password of the account in worldParameters.users, and that the build of the site made the account (ACCOUNTS_ONLY=1 .github/scripts/build-ddev-site.sh makes them again).',
     });
   }
-  await closeTour(world, { wait: 1200 });
+  await closeTour(world, { wait: true });
   if (reuseSessions(world)) {
     SESSIONS.set(key, await context.cookies());
     world.__fiSessionKey = key;
@@ -330,7 +385,7 @@ async function fieldByLabel(world, label) {
     return hit ? hit.htmlFor : null;
   }, clean(label));
   if (id) return page.locator(`[id="${id}"]`);
-  const known = await page.locator('main label').filter({ visible: true }).allInnerTexts().catch(() => []);
+  const known = await page.locator('main label').filter({ visible: true }).allInnerTexts();
   throw friendly({ message: `No field "${label}" on ${page.url()}. Fields: ${listed(known)}.`, hint: 'Name the field by its label as the page shows it ("Name", "Opening balance").' });
 }
 
@@ -342,11 +397,11 @@ async function setField(world, label, value) {
     const wanted = String(value).split(/\s*;\s*/).filter(Boolean);
     const missing = wanted.filter((w) => !info.options.includes(w));
     if (missing.length) throw friendly({ message: `The list "${label}" has no option ${listed(missing)}. Options: ${listed(info.options)}.`, hint: 'Name the option as the list shows it.' });
-    await field.selectOption(wanted.map((w) => ({ label: w })));
+    await field.selectOption(wanted.map((w) => ({ label: w })), { timeout: waitBudget(world, 'lookup') });
   } else if (info.type === 'checkbox') {
-    await field.setChecked(/^(yes|on|true|checked|1)$/i.test(String(value)));
+    await webship.setChecked(field, /^(yes|on|true|checked|1)$/i.test(String(value)), { timeout: waitBudget(world, 'lookup') });
   } else {
-    await field.fill(String(value));
+    await fillLocator(world.page, field, String(value), label);
   }
 }
 
@@ -361,18 +416,14 @@ async function sendForm(world, button) {
   const before = page.url();
   const target = page.locator('main').getByRole('button', { name: button, exact: true });
   if (!(await target.count())) {
-    const names = await page.locator('main button, main input[type=submit]').filter({ visible: true }).evaluateAll((els) => els.map((el) => (el.textContent || el.value || '').trim()).filter(Boolean)).catch(() => []);
+    const names = await page.locator('main button, main input[type=submit]').filter({ visible: true }).evaluateAll((els) => els.map((el) => (el.textContent || el.value || '').trim()).filter(Boolean));
     throw friendly({ message: `No button "${button}" on ${page.url()}. Buttons: ${listed(names)}.`, hint: 'Open the form first.' });
   }
-  await Promise.all([
-    page.waitForNavigation({ timeout: budget(world) * 2 }).catch(() => {}),
-    target.first().click(),
-  ]);
-  await page.waitForLoadState('load', { timeout: budget(world) }).catch(() => {});
+  await clickToPage(world, target.first(), button);
   const shown = await notices(world);
   const refused = shown.find((t) => /^There (is one error|are \d+ errors)|^Error/i.test(t));
   if (refused || page.url() === before) {
-    const errors = await page.locator('main .text-danger, main .invalid-feedback').filter({ visible: true }).allInnerTexts().catch(() => []);
+    const errors = await page.locator('main .text-danger, main .invalid-feedback').filter({ visible: true }).allInnerTexts();
     throw friendly({ message: `The site did not take the form (${page.url()}): ${refused || listed(errors)}`, hint: 'Check the values the form needs (the notice above names them).' });
   }
   await closeTour(world);
@@ -388,8 +439,7 @@ async function deleteAt(world, path, what) {
   await open(world, path);
   const button = page.locator('main').getByRole('button', { name: 'Delete permanently' });
   if (!(await button.count())) throw friendly({ message: `The delete page of ${what} (${page.url()}) has no "Delete permanently" button.`, hint: 'Check that the record belongs to the signed-in account.' });
-  await Promise.all([page.waitForNavigation({ timeout: budget(world) * 2 }).catch(() => {}), button.click()]);
-  await page.waitForLoadState('load').catch(() => {});
+  await clickToPage(world, button, 'Delete permanently');
   return notices(world);
 }
 
@@ -400,6 +450,11 @@ function money(text) {
 
 module.exports = {
   budget,
+  pageWait,
+  tourWait,
+  timeoutIsFine,
+  loaded,
+  clickToPage,
   clean,
   listed,
   siteRoot,

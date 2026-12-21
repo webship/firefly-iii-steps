@@ -97,6 +97,14 @@ module.exports = {
         administrator: account('administrator'),
         member: account('member'),
       },
+      // The ceilings of the waits of the steps, in ms (webship-js's waitBudget; WEBSHIP_WAIT_LOOKUP, _STEP and _PAGE
+      // win): lookup for an element a step is about to act on (and an account suggestion that may not come), step for
+      // what a step waits to see (15 s: lists the page draws from the site's API), page for a page to come (a form
+      // sent, a link followed, a download).
+      timeouts: { lookup: 5000, step: 15000, page: 30000 },
+      // How long a page is watched for its guided tour after it opens, in ms (FIREFLY_TOUR_WAIT wins): it shows a
+      // moment after the page loads, or not at all.
+      fireflyIii: { tourWait: Number(process.env.FIREFLY_TOUR_WAIT) || 1200 },
       minWaitTime: {
         page: 3000,
         before_scenario: 0,
