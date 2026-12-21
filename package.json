@@ -1,6 +1,6 @@
 {
   "name": "@webship-js/firefly-iii-steps",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Cucumber step definitions for the open-source personal finance manager, a pack for webship-js (Playwright and Cucumber): the first account of a new site (sign-up and the welcome form), the sign-in form and its refusals, the owner's system settings, asset, expense and revenue accounts, withdrawals, deposits, transfers and split transactions, budgets and the totals of a period, categories and tags, subscriptions, piggy banks, rules and rule groups, recurring transactions, the reports, the export of the transactions, and the profile's multi-factor authentication screens. What a scenario makes is removed at its end.",
   "main": "tests/step-definitions/firefly-helpers.js",
   "files": [
@@ -61,11 +61,11 @@
     "node": ">= 24.0"
   },
   "peerDependencies": {
-    "webship-js": "^2.0.21"
+    "webship-js": "^2.0.22"
   },
   "devDependencies": {
     "tsx": "^4.23.0",
-    "webship-js": "^2.0.21"
+    "webship-js": "^2.0.22"
   },
   "overrides": {
     "@cucumber/cucumber": "^12"

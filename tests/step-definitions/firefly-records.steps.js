@@ -7,7 +7,7 @@
 // ("Delete permanently"). What a scenario makes, it removes.
 
 const { When, Then } = require('@cucumber/cucumber');
-const { friendly } = require('webship-js/tests/step-definitions/webship');
+const { friendly, smartSettle } = require('webship-js/tests/step-definitions/webship');
 const {
   budget,
   clean,
@@ -64,7 +64,7 @@ function pairs(table) {
  * Example #4: When I create the expense account "Webship test Corner shop"
  * Example #5: When I create the rule group "Webship test Sorting"
  */
-When(/^(I |we )*create the (asset account|expense account|revenue account|budget|category|tag|subscription|piggy bank|rule group|rule|recurring transaction) "([^"]*)"$/, { timeout: 120000 }, async function (pronounCase, words, name) {
+When(/^(I |we )*create the (asset account|expense account|revenue account|budget|category|tag|subscription|piggy bank|rule group|rule|recurring transaction) "([^"]*)"$/, async function (pronounCase, words, name) {
   await create(this, words, name, []);
 });
 
@@ -89,7 +89,7 @@ When(/^(I |we )*create the (asset account|expense account|revenue account|budget
  * Example #5: When I create the category "Webship test Eating out" with:
  *   | Notes | Lunch and dinner |
  */
-When(/^(I |we )*create the (asset account|expense account|revenue account|budget|category|tag|subscription|piggy bank|rule group|rule|recurring transaction) "([^"]*)" with:$/, { timeout: 120000 }, async function (pronounCase, words, name, table) {
+When(/^(I |we )*create the (asset account|expense account|revenue account|budget|category|tag|subscription|piggy bank|rule group|rule|recurring transaction) "([^"]*)" with:$/, async function (pronounCase, words, name, table) {
   await create(this, words, name, pairs(table));
 });
 
@@ -109,7 +109,7 @@ When(/^(I |we )*create the (asset account|expense account|revenue account|budget
  * Example #5: When I try to create the subscription "Webship test No amount" with:
  *   | Minimum amount | 0 |
  */
-When(/^(I |we )*try to create the (asset account|expense account|revenue account|budget|category|tag|subscription|piggy bank|rule group|rule|recurring transaction) "([^"]*)" with:$/, { timeout: 120000 }, async function (pronounCase, words, name, table) {
+When(/^(I |we )*try to create the (asset account|expense account|revenue account|budget|category|tag|subscription|piggy bank|rule group|rule|recurring transaction) "([^"]*)" with:$/, async function (pronounCase, words, name, table) {
   this.__fiFormRefusal = '';
   try {
     await create(this, words, name, pairs(table));
@@ -163,11 +163,14 @@ Then(/^the site should confirm "((?:[^"\\]|\\.)*)"$/, async function (expected) 
  * Example #4: Then the list of piggy banks should show "Webship test Holiday"
  * Example #5: Then the list of recurring transactions should not show "Webship test Streaming plan"
  */
-Then(/^the list of (asset accounts|expense accounts|revenue accounts|budgets|categories|tags|subscriptions|piggy banks|rule groups|rules|recurring transactions) should (show|not show) "([^"]*)"$/, { timeout: 60000 }, async function (plural, outcome, name) {
+Then(/^the list of (asset accounts|expense accounts|revenue accounts|budgets|categories|tags|subscriptions|piggy banks|rule groups|rules|recurring transactions) should (show|not show) "([^"]*)"$/, async function (plural, outcome, name) {
   const kind = kindOf(KINDS_PLURAL[plural]);
   await open(this, kind.index);
   const page = this.page;
-  const read = () => page.locator('main').evaluate((main, wanted) => {
+  // One read of what is there now (evaluateAll does not wait for an element): it runs inside a wait.
+  const read = () => page.locator('main').evaluateAll((mains, wanted) => {
+    const main = mains[0];
+    if (!main) return { has: false, sample: [] };
     const texts = [...main.querySelectorAll('a, td, h3, .card-title, strong, span')].map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim());
     return { has: texts.some((t) => t === wanted || t.startsWith(`${wanted} (`)), sample: texts.filter((t) => t.length > 2 && t.length < 60).slice(0, 40) };
   }, name);
@@ -175,7 +178,7 @@ Then(/^the list of (asset accounts|expense accounts|revenue accounts|budgets|cat
     await eventually(this, read, (r) => r && r.has, (r) => friendly({ message: `Expected the list of ${plural} (${page.url()}) to show "${name}"; it shows ${listed((r && r.sample) || [])}.`, hint: 'The list shows the records of the signed-in account only.' }));
   } else {
     // The list is drawn after the page loads: wait for it to settle (its own rows or its empty state) before reading.
-    await page.waitForLoadState('networkidle', { timeout: budget(this) }).catch(() => {});
+    await smartSettle(page, budget(this));
     const r = await read();
     if (r.has) throw friendly({ message: `Expected the list of ${plural} (${page.url()}) not to show "${name}", but it does.`, hint: 'Delete it first (I delete the ... for good).' });
   }
@@ -191,7 +194,7 @@ Then(/^the list of (asset accounts|expense accounts|revenue accounts|budgets|cat
  * Example #4: When I delete the rule group "Webship test Sorting" for good
  * Example #5: Then I delete the recurring transaction "Webship test Streaming plan" for good
  */
-When(/^(I |we )*delete the (asset account|expense account|revenue account|budget|category|tag|subscription|piggy bank|rule group|rule|recurring transaction) "([^"]*)" for good$/, { timeout: 120000 }, async function (pronounCase, words, name) {
+When(/^(I |we )*delete the (asset account|expense account|revenue account|budget|category|tag|subscription|piggy bank|rule group|rule|recurring transaction) "([^"]*)" for good$/, async function (pronounCase, words, name) {
   const kind = kindOf(words);
   const id = await findRecord(this, words, name);
   if (!id) {
@@ -212,7 +215,7 @@ When(/^(I |we )*delete the (asset account|expense account|revenue account|budget
  * Example #4: Then the expense account "Webship test Corner shop" should hold "€12.50"
  * Example #5: And the revenue account "Webship test Employer" should hold "-€1,000.00"
  */
-Then(/^the (asset account|expense account|revenue account) "([^"]*)" should hold "([^"]*)"$/, { timeout: 60000 }, async function (words, name, amount) {
+Then(/^the (asset account|expense account|revenue account) "([^"]*)" should hold "([^"]*)"$/, async function (words, name, amount) {
   const kind = kindOf(words);
   await open(this, kind.index);
   const page = this.page;

@@ -30,7 +30,9 @@ Cucumber-js. The pack covers what the manager gives every account:
 
 Each step waits for what a person waits for (the next page, the notice, a list the page draws after it loads, the
 answer of the site to a change). No step waits on the clock. A guided tour the site shows on a page the first time an
-account opens it is closed before a step clicks.
+account opens it is closed before a step clicks. Every wait has a ceiling from the configuration: webship-js's
+`worldParameters.timeouts` (`lookup`, `step`, `page`; `WEBSHIP_WAIT_LOOKUP`, `_STEP` and `_PAGE` win) and the pack's
+`worldParameters.fireflyIii.tourWait` (how long a page is watched for its tour, in ms; `FIREFLY_TOUR_WAIT` wins).
 
 No step phrase names the system: a scenario reads `When I record a withdrawal "Lunch" of "12.50" from "Everyday
 account" to "Corner shop"` and `Then the budget "Food" should have "€200.00" planned this period`.
@@ -127,6 +129,10 @@ worldParameters: {
     administrator: { email: 'administrator@example.com', password: process.env.CMS_ADMINISTRATOR_PASSWORD || 'dD.123123ddd.123123' },
     member: { email: 'member@example.com', password: process.env.CMS_MEMBER_PASSWORD || 'dD.123123ddd.123123' },
   },
+  // The ceilings of the waits, in ms (webship-js's waitBudget): step 15 s for the lists the page draws after it loads.
+  timeouts: { lookup: 5000, step: 15000, page: 30000 },
+  // How long a page is watched for its guided tour, in ms (FIREFLY_TOUR_WAIT wins; the lookup length when unset).
+  fireflyIii: { tourWait: 1200 },
   // … webship-js's own parameters (minWaitTime, screenshot …)
 },
 ```

@@ -12,9 +12,13 @@
 // of a site that has none, as its owner does.
 
 const { Given, When, Then } = require('@cucumber/cucumber');
-const { friendly } = require('webship-js/tests/step-definitions/webship');
+const {
+  friendly, isTimeout, clickLocator, fillLocator,
+} = require('webship-js/tests/step-definitions/webship');
 const {
   budget,
+  loaded,
+  clickToPage,
   clean,
   open,
   notices,
@@ -40,7 +44,7 @@ const {
  * Example #4: And I am a logged in user with the "administrator" user
  * Example #5: Given I am a logged in user with the "member" user
  */
-Given(/^(I am |we are )*a logged in user with( the)* "([^"]*)"( user)*$/, { timeout: 120000 }, async function (pronounCase, theCase, handle, userCase) {
+Given(/^(I am |we are )*a logged in user with( the)* "([^"]*)"( user)*$/, async function (pronounCase, theCase, handle, userCase) {
   await logInAs(this, handle);
 });
 
@@ -55,7 +59,7 @@ Given(/^(I am |we are )*a logged in user with( the)* "([^"]*)"( user)*$/, { time
  * Example #4: Given I log in as "administrator" with the login form
  * Example #5: When I log in as "member" with the login form
  */
-When(/^(I |we )*log in as "([^"]*)" with the login form$/, { timeout: 120000 }, async function (pronounCase, handle) {
+When(/^(I |we )*log in as "([^"]*)" with the login form$/, async function (pronounCase, handle) {
   forgetSession(this);
   await logInAs(this, handle, { form: true });
 });
@@ -70,7 +74,7 @@ When(/^(I |we )*log in as "([^"]*)" with the login form$/, { timeout: 120000 }, 
  * Example #4: When I log in with the email "member@example.com" and the password "short"
  * Example #5: When we log in with the email "no-such-account@example.org" and the password "Nothing-at-all-12345"
  */
-When(/^(I |we )*log in with the email "([^"]*)" and the password "([^"]*)"$/, { timeout: 120000 }, async function (pronounCase, email, password) {
+When(/^(I |we )*log in with the email "([^"]*)" and the password "([^"]*)"$/, async function (pronounCase, email, password) {
   await this.page.context().clearCookies();
   forgetSession(this);
   await submitLogin(this, { email, password });
@@ -111,8 +115,13 @@ When(/^(I |we )*log out$/, async function (pronounCase) {
   if (!(await link.count())) {
     throw friendly({ message: `The side menu has no "Logout" link (${page.url()}): is anybody logged in?`, hint: 'Log in first (I am a logged in user with the "..." user).' });
   }
-  await Promise.all([page.waitForURL(/\/login\/?$/, { timeout: budget(this) }).catch(() => {}), link.click()]);
-  await page.waitForLoadState('load').catch(() => {});
+  const out = page.waitForURL(/\/login\/?$/, { timeout: budget(this) }).catch((error) => {
+    if (!isTimeout(error)) throw error;
+    throw friendly({ message: `Logging out did not lead to the sign-in form (${page.url()}).`, hint: 'The "Logout" link of the side menu ends the session and shows the sign-in form.' });
+  });
+  await clickLocator(page, link, 'Logout', { world: this });
+  await out;
+  await loaded(this);
 });
 
 /**
@@ -165,7 +174,8 @@ Then(/^(I |we )*should( not)* see the sign-in form$/, async function (pronounCas
     if (/\/login\/?$/.test(new URL(this.page.url()).pathname) && (await field.isVisible())) throw friendly({ message: `Expected no sign-in form, but ${this.page.url()} shows one.`, hint: 'The site sends a visitor to the sign-in form when a page needs an account.' });
     return;
   }
-  await field.waitFor({ state: 'visible', timeout: budget(this) }).catch(() => {
+  await field.waitFor({ state: 'visible', timeout: budget(this) }).catch((error) => {
+    if (!isTimeout(error)) throw error;
     throw friendly({ message: `Expected the sign-in form, but ${this.page.url()} shows none.`, hint: LOGIN_HINT });
   });
 });
@@ -204,9 +214,9 @@ async function signUp(world, email, password, again) {
     const text = clean(await page.locator('body').innerText());
     throw friendly({ message: `No sign-up form at ${page.url()}: ${text.slice(0, 200)}`, hint: 'The site takes sign-ups only while it has no account (or when its owner opens them). Run the first-run feature on a new site.' });
   }
-  await field.fill(email);
-  await page.getByPlaceholder('Password', { exact: true }).fill(password);
-  await page.getByPlaceholder('Password (again)').fill(again);
+  await fillLocator(page, field, email, 'Email address');
+  await fillLocator(page, page.getByPlaceholder('Password', { exact: true }), password, 'Password');
+  await fillLocator(page, page.getByPlaceholder('Password (again)'), again, 'Password (again)');
   // The form's own check: the browser refuses a short password before it sends anything.
   const browserRefusal = await page.locator('form').first().evaluate((form) => {
     const bad = [...form.elements].find((el) => el.willValidate && !el.checkValidity());
@@ -216,8 +226,7 @@ async function signUp(world, email, password, again) {
     world.__fiSignUpRefusal = browserRefusal;
     return browserRefusal;
   }
-  await Promise.all([page.waitForNavigation({ timeout: budget(world) * 2 }).catch(() => {}), page.getByRole('button', { name: 'Register' }).click()]);
-  await page.waitForLoadState('load').catch(() => {});
+  await clickToPage(world, page.getByRole('button', { name: 'Register' }), 'Register');
   const refusal = /\/register\/?$/.test(new URL(page.url()).pathname) ? (await notices(world)).join(' ') || 'the sign-up page came back' : '';
   world.__fiSignUpRefusal = refusal;
   return refusal;
@@ -235,7 +244,7 @@ async function signUp(world, email, password, again) {
  * Example #4: And I sign up as "administrator" on a new site
  * Example #5: When I sign up as "administrator" on a new site
  */
-When(/^(I |we )*sign up as "([^"]*)" on a new site$/, { timeout: 120000 }, async function (pronounCase, handle) {
+When(/^(I |we )*sign up as "([^"]*)" on a new site$/, async function (pronounCase, handle) {
   const user = resolveUser(this, handle);
   const refusal = await signUp(this, user.email, user.password, user.password);
   if (refusal) throw friendly({ message: `The site refused the sign-up of "${handle}" (${user.email}): ${refusal}`, hint: 'The password must be 16 characters or more, and the site must have no account yet.' });
@@ -252,7 +261,7 @@ When(/^(I |we )*sign up as "([^"]*)" on a new site$/, { timeout: 120000 }, async
  * Example #4: When I try to sign up with the email "someone@example.com" and the passwords "Too-short-1" and "Too-short-1"
  * Example #5: When I try to sign up with the email "new@example.com" and the passwords "Sixteen-chars-ok-1" and "Sixteen-chars-ok-2"
  */
-When(/^(I |we )*try to sign up with the email "([^"]*)" and the passwords "([^"]*)" and "([^"]*)"$/, { timeout: 120000 }, async function (pronounCase, email, password, again) {
+When(/^(I |we )*try to sign up with the email "([^"]*)" and the passwords "([^"]*)" and "([^"]*)"$/, async function (pronounCase, email, password, again) {
   await signUp(this, email, password, again);
 });
 
@@ -307,21 +316,21 @@ Then(/^new sign-ups should( not)* be closed$/, async function (notCase) {
  * Example #4: When I fill in the welcome form with the bank "Everyday account", a balance of "1500" and savings of "500"
  * Example #5: Then I fill in the welcome form with the bank "Everyday account", a balance of "1500" and savings of "500"
  */
-When(/^(I |we )*fill in the welcome form with the bank "([^"]*)", a balance of "([^"]*)" and savings of "([^"]*)"$/, { timeout: 120000 }, async function (pronounCase, bank, balance, savings) {
+When(/^(I |we )*fill in the welcome form with the bank "([^"]*)", a balance of "([^"]*)" and savings of "([^"]*)"$/, async function (pronounCase, bank, balance, savings) {
   const page = this.page;
   if (!/\/new-user/.test(page.url())) await open(this, '/new-user', { tour: false });
   const name = page.locator('#ffInput_bank_name');
-  await name.waitFor({ state: 'visible', timeout: budget(this) }).catch(() => {
+  await name.waitFor({ state: 'visible', timeout: budget(this) }).catch((error) => {
+    if (!isTimeout(error)) throw error;
     throw friendly({ message: `No welcome form at ${page.url()}.`, hint: 'The welcome form shows only to an account that has no asset account yet (right after the sign-up).' });
   });
-  await name.fill(bank);
-  await page.locator('#bank_balance').fill(balance);
-  await page.locator('#ffInput_savings_balance').fill(savings);
+  await fillLocator(page, name, bank, 'Bank name');
+  await fillLocator(page, page.locator('#bank_balance'), balance, 'Bank balance');
+  await fillLocator(page, page.locator('#ffInput_savings_balance'), savings, 'Savings balance');
   if (await page.locator('select[name="language"] option[value="en_US"]').count()) await page.locator('select[name="language"]').selectOption('en_US');
-  await Promise.all([page.waitForNavigation({ timeout: budget(this) * 2 }).catch(() => {}), page.locator('form input[type="submit"][name="submit"]').click()]);
-  await page.waitForLoadState('load').catch(() => {});
+  await clickToPage(this, page.locator('form input[type="submit"][name="submit"]'), 'Submit');
   if (/\/new-user/.test(page.url())) throw friendly({ message: `The welcome form was not taken: ${(await notices(this)).join(' ') || 'the form came back'}.`, hint: 'Give the bank a name and the balances as plain numbers ("1500", "200.50").' });
-  await closeTour(this, { wait: 1200 });
+  await closeTour(this, { wait: true });
 });
 
 // ---------------------------------------------------------------------------
@@ -362,9 +371,9 @@ Then(/^the multi-factor set-up should offer a QR code and a code field$/, async 
   await open(this, '/profile');
   const link = page.locator('main').getByRole('link', { name: 'Enable multi-factor authentication' });
   if (await link.count()) {
-    await Promise.all([page.waitForNavigation().catch(() => {}), link.click()]);
+    await clickToPage(this, link, 'Enable multi-factor authentication');
     const next = page.locator('main a[href*="enableMFA"]');
-    if (!/enableMFA/.test(page.url()) && (await next.count())) await Promise.all([page.waitForNavigation().catch(() => {}), next.first().click()]);
+    if (!/enableMFA/.test(page.url()) && (await next.count())) await clickToPage(this, next.first(), 'Enable multi-factor authentication');
   }
   if (!/enableMFA/.test(page.url())) await open(this, '/mfa/enableMFA');
   const found = await page.evaluate(() => {

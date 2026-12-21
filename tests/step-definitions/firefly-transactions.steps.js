@@ -8,9 +8,14 @@
 // scenario deletes those too.
 
 const { When, Then } = require('@cucumber/cucumber');
-const { friendly } = require('webship-js/tests/step-definitions/webship');
+const {
+  friendly, isTimeout, waitBudget, clickLocator, fillLocator, ifShown,
+} = require('webship-js/tests/step-definitions/webship');
 const {
   budget,
+  pageWait,
+  timeoutIsFine,
+  loaded,
   clean,
   listed,
   open,
@@ -26,12 +31,12 @@ const {
 async function pickAccount(world, field, name) {
   const page = world.page;
   const input = page.locator(field);
-  await input.click();
-  await input.fill(name);
+  await clickLocator(page, input, field, { world });
+  await fillLocator(page, input, name, field);
   const suggestion = page.locator('.dropdown-menu.show a.dropdown-item').filter({ hasText: new RegExp(`^\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( \\(|\\s*$)`) });
-  await suggestion.first().waitFor({ state: 'visible', timeout: 4000 }).catch(() => {});
-  if (await suggestion.count()) await suggestion.first().click();
-  else await page.keyboard.press('Escape');
+  // A name the site knows comes as a suggestion; a new one does not (the site makes the account).
+  const taken = await ifShown(suggestion, waitBudget(world, 'lookup'), (shown) => clickLocator(page, shown, name, { world }));
+  if (!taken) await page.keyboard.press('Escape');
   const value = await input.inputValue();
   if (clean(value) !== clean(name)) throw friendly({ message: `The account field ${field} holds "${value}" instead of "${name}".`, hint: 'Name the account as the site lists it.' });
 }
@@ -39,24 +44,26 @@ async function pickAccount(world, field, name) {
 /** Open the transaction form of a type and wait for its first part. */
 async function openForm(world, type) {
   await open(world, `/transactions/create/${type}`);
-  await world.page.locator('#description_0').waitFor({ state: 'visible', timeout: budget(world) });
-  await closeTour(world, { wait: 800 });
+  await world.page.locator('#description_0').waitFor({ state: 'visible', timeout: budget(world) }).catch((error) => {
+    if (!isTimeout(error)) throw error;
+    throw friendly({ message: `The ${type} form did not show at ${world.page.url()}.`, hint: 'The transaction form is a page component: check the site log (ddev logs) and the browser console.' });
+  });
+  await closeTour(world, { wait: true });
 }
 
 /** Send the transaction form and wait for the transaction's page; fails with the form's own errors. */
 async function submitForm(world, what) {
   const page = world.page;
   await closeTour(world);
-  await Promise.all([
-    page.waitForURL(/\/transactions\/show\//, { timeout: budget(world) * 2 }).catch(() => {}),
-    page.locator('main').getByRole('button', { name: 'Submit', exact: true }).click(),
-  ]);
+  const shown = page.waitForURL(/\/transactions\/show\//, { timeout: pageWait(world) }).catch(timeoutIsFine);
+  await clickLocator(page, page.locator('main').getByRole('button', { name: 'Submit', exact: true }), 'Submit', { world });
+  await shown;
   if (!/\/transactions\/show\//.test(page.url())) {
-    const errors = await page.locator('main .invalid-feedback, main .text-danger, .alert-danger').filter({ visible: true }).allInnerTexts().catch(() => []);
+    const errors = await page.locator('main .invalid-feedback, main .text-danger, .alert-danger').filter({ visible: true }).allInnerTexts();
     throw friendly({ message: `The site did not record ${what}: ${listed(errors)} (${page.url()}).`, hint: 'Check the accounts (as the site lists them) and the amounts (plain numbers: "12.50").' });
   }
-  await page.waitForLoadState('load').catch(() => {});
-  await closeTour(world, { wait: 800 });
+  await loaded(world);
+  await closeTour(world, { wait: true });
 }
 
 /** The transaction groups of the signed-in account with a description (or a split's title): [{ id, title, parts }]. */
@@ -88,13 +95,13 @@ async function oneGroup(world, description) {
  * Example #4: When I record a withdrawal "Webship test Bus ticket" of "2.80" from "Cash wallet" to "Webship test City buses"
  * Example #5: When I record a deposit "Webship test Gift" of "50" from "Webship test Family" to "Cash wallet"
  */
-When(/^(I |we )*record a (withdrawal|deposit|transfer) "([^"]*)" of "([^"]*)" from "([^"]*)" to "([^"]*)"$/, { timeout: 120000 }, async function (pronounCase, type, description, amount, source, destination) {
+When(/^(I |we )*record a (withdrawal|deposit|transfer) "([^"]*)" of "([^"]*)" from "([^"]*)" to "([^"]*)"$/, async function (pronounCase, type, description, amount, source, destination) {
   await openForm(this, type);
   const page = this.page;
-  await page.locator('#description_0').fill(description);
+  await fillLocator(page, page.locator('#description_0'), description, 'Description');
   await pickAccount(this, '#source_0', source);
   await pickAccount(this, '#dest_0', destination);
-  await page.locator('#amount_0').fill(amount);
+  await fillLocator(page, page.locator('#amount_0'), amount, 'Amount');
   await submitForm(this, `the ${type} "${description}"`);
 });
 
@@ -125,7 +132,7 @@ When(/^(I |we )*record a (withdrawal|deposit|transfer) "([^"]*)" of "([^"]*)" fr
  *   | Webship test Shoes | 30     | Webship test Store |
  *   | Webship test Book  | 12     | Webship test Store |
  */
-When(/^(I |we )*record a split (withdrawal|deposit) "([^"]*)" (from|into) "([^"]*)" with these parts:$/, { timeout: 180000 }, async function (pronounCase, type, title, direction, account, table) {
+When(/^(I |we )*record a split (withdrawal|deposit) "([^"]*)" (from|into) "([^"]*)" with these parts:$/, async function (pronounCase, type, title, direction, account, table) {
   const rows = table.hashes();
   if (rows.length < 2) throw friendly({ message: `A split ${type} needs two parts or more; the table has ${rows.length}.`, hint: 'Give a row per part: | description | amount | to | (withdrawal) or | description | amount | from | (deposit).' });
   const other = type === 'withdrawal' ? 'to' : 'from';
@@ -133,13 +140,13 @@ When(/^(I |we )*record a split (withdrawal|deposit) "([^"]*)" (from|into) "([^"]
   await openForm(this, type);
   const page = this.page;
   for (let i = 1; i < rows.length; i += 1) {
-    await page.getByRole('button', { name: 'Add another split' }).click();
+    await clickLocator(page, page.getByRole('button', { name: 'Add another split' }), 'Add another split', { world: this });
     await page.locator(`#description_${i}`).waitFor({ state: 'attached', timeout: budget(this) });
   }
-  await page.locator('#group-title').first().fill(title);
+  await fillLocator(page, page.locator('#group-title').first(), title, 'Split transaction title');
   for (let i = 0; i < rows.length; i += 1) {
-    if (i > 0) await page.locator('main').getByText(`Split #${i + 1}`, { exact: true }).click();
-    await page.locator(`#description_${i}`).fill(rows[i].description);
+    if (i > 0) await clickLocator(page, page.locator('main').getByText(`Split #${i + 1}`, { exact: true }), `Split #${i + 1}`, { world: this });
+    await fillLocator(page, page.locator(`#description_${i}`), rows[i].description, 'Description');
     if (type === 'withdrawal') {
       if (i === 0) await pickAccount(this, '#source_0', account);
       await pickAccount(this, `#dest_${i}`, rows[i].to);
@@ -147,7 +154,7 @@ When(/^(I |we )*record a split (withdrawal|deposit) "([^"]*)" (from|into) "([^"]
       await pickAccount(this, `#source_${i}`, rows[i].from);
       if (i === 0) await pickAccount(this, '#dest_0', account);
     }
-    await page.locator(`#amount_${i}`).fill(rows[i].amount);
+    await fillLocator(page, page.locator(`#amount_${i}`), rows[i].amount, 'Amount');
   }
   await submitForm(this, `the split ${type} "${title}"`);
 });
@@ -163,7 +170,7 @@ When(/^(I |we )*record a split (withdrawal|deposit) "([^"]*)" (from|into) "([^"]
  * Example #4: Then the transaction "Webship test Bread" should move "€3.20" from "Everyday account" to "Webship test Bakery"
  * Example #5: And the transaction "Webship test Milk" should move "€1.80" from "Everyday account" to "Webship test Dairy"
  */
-Then(/^the transaction "([^"]*)" should move "([^"]*)" from "([^"]*)" to "([^"]*)"$/, { timeout: 60000 }, async function (description, amount, source, destination) {
+Then(/^the transaction "([^"]*)" should move "([^"]*)" from "([^"]*)" to "([^"]*)"$/, async function (description, amount, source, destination) {
   const group = await oneGroup(this, description);
   await open(this, `/transactions/show/${group.id}`);
   const page = this.page;
@@ -186,7 +193,7 @@ Then(/^the transaction "([^"]*)" should move "([^"]*)" from "([^"]*)" to "([^"]*
  * Example #4: Then the transaction "Webship test Bills" should have 2 parts
  * Example #5: Then the transaction "Webship test Lunch" should have 1 part
  */
-Then(/^the transaction "([^"]*)" should have (\d+) parts?$/, { timeout: 60000 }, async function (description, count) {
+Then(/^the transaction "([^"]*)" should have (\d+) parts?$/, async function (description, count) {
   const group = await oneGroup(this, description);
   await open(this, `/transactions/show/${group.id}`);
   const text = clean(await this.page.locator('main').innerText());
@@ -205,7 +212,7 @@ Then(/^the transaction "([^"]*)" should have (\d+) parts?$/, { timeout: 60000 },
  * Example #4: Then the transaction "Webship test Bus ticket" should not be in the category "Webship test Eating out"
  * Example #5: And the transaction "Webship test lunch on Friday" should be in the category "Webship test Eating out"
  */
-Then(/^the transaction "([^"]*)" should( not)* be in the category "([^"]*)"$/, { timeout: 60000 }, async function (description, notCase, category) {
+Then(/^the transaction "([^"]*)" should( not)* be in the category "([^"]*)"$/, async function (description, notCase, category) {
   const group = await oneGroup(this, description);
   const cats = group.parts.map((p) => p.category);
   const inIt = cats.every((c) => c === category);
@@ -224,7 +231,7 @@ Then(/^the transaction "([^"]*)" should( not)* be in the category "([^"]*)"$/, {
  * Example #4: Then the withdrawals of this period should not list "Webship test Lunch"
  * Example #5: And the deposits of this period should not list "Webship test Salary"
  */
-Then(/^the (withdrawals|deposits|transfers) of this period should( not)* list "([^"]*)"$/, { timeout: 60000 }, async function (list, notCase, description) {
+Then(/^the (withdrawals|deposits|transfers) of this period should( not)* list "([^"]*)"$/, async function (list, notCase, description) {
   const path = { withdrawals: 'withdrawal', deposits: 'deposit', transfers: 'transfers' }[list];
   await open(this, `/transactions/${path}`);
   const page = this.page;
@@ -246,7 +253,7 @@ Then(/^the (withdrawals|deposits|transfers) of this period should( not)* list "(
  * Example #4: Then I delete the transaction "Webship test Saving up" for good
  * Example #5: When I delete the transaction "Webship test lunch at work" for good
  */
-When(/^(I |we )*delete the transaction "([^"]*)" for good$/, { timeout: 120000 }, async function (pronounCase, description) {
+When(/^(I |we )*delete the transaction "([^"]*)" for good$/, async function (pronounCase, description) {
   const group = await oneGroup(this, description);
   const shown = await deleteAt(this, `/transactions/delete/${group.id}`, `the transaction "${description}"`);
   if (!shown.some((t) => /^Success!/.test(t))) throw friendly({ message: `The site did not confirm the deletion of the transaction "${description}": ${listed(shown)}.`, hint: 'Check the site log (ddev logs).' });
